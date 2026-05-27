@@ -144,6 +144,7 @@ NSDictionary *debugAttributes;
     if (image.size.width != self.tileSize || image.size.height != self.tileSize) {
       image = [image resize:self.tileSize height:self.tileSize];
     }
+    image = [self normalizeTileImageForGoogleMaps:image];
     [receiver receiveTileWithX:x y:y zoom:zoom image:image];
     return;
   }
@@ -207,12 +208,14 @@ NSDictionary *debugAttributes;
       }
 
       if (image != nil) {
+         image = [self normalizeTileImageForGoogleMaps:image];
          if (self.isDebug) {
            image = [self drawDebugInfoWithImage:image
                                              x:x
                                              y:y
                                              zoom:zoom
                                              url: originalUrlStr];
+           image = [self normalizeTileImageForGoogleMaps:image];
            [receiver receiveTileWithX:x y:y zoom:zoom image:image];
          } else {
            [receiver receiveTileWithX:x y:y zoom:zoom image:image];
@@ -234,6 +237,60 @@ NSDictionary *debugAttributes;
   }
 
 
+}
+
+- (UIImage*)normalizeTileImageForGoogleMaps:(UIImage*)image {
+      if (image == nil || image.CGImage == nil) {
+        return image;
+      }
+
+      CGImageRef cgImage = image.CGImage;
+      CGColorSpaceRef sourceColorSpace = CGImageGetColorSpace(cgImage);
+      CGColorSpaceModel colorSpaceModel = sourceColorSpace ? CGColorSpaceGetModel(sourceColorSpace) : kCGColorSpaceModelUnknown;
+      size_t bitsPerPixel = CGImageGetBitsPerPixel(cgImage);
+
+      if (colorSpaceModel == kCGColorSpaceModelRGB && bitsPerPixel >= 24) {
+        return image;
+      }
+
+      size_t width = CGImageGetWidth(cgImage);
+      size_t height = CGImageGetHeight(cgImage);
+      if (width == 0 || height == 0) {
+        return image;
+      }
+
+      CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+      size_t bytesPerRow = width * 4;
+      CGContextRef context = CGBitmapContextCreate(NULL,
+                                                   width,
+                                                   height,
+                                                   8,
+                                                   bytesPerRow,
+                                                   colorSpace,
+                                                   kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+      CGColorSpaceRelease(colorSpace);
+
+      if (context == nil) {
+        return image;
+      }
+
+      CGRect rect = CGRectMake(0, 0, width, height);
+      CGContextClearRect(context, rect);
+      CGContextDrawImage(context, rect, cgImage);
+
+      CGImageRef normalizedCGImage = CGBitmapContextCreateImage(context);
+      CGContextRelease(context);
+
+      if (normalizedCGImage == nil) {
+        return image;
+      }
+
+      UIImage *normalizedImage = [UIImage imageWithCGImage:normalizedCGImage
+                                                     scale:image.scale
+                                               orientation:image.imageOrientation];
+      CGImageRelease(normalizedCGImage);
+
+      return normalizedImage ?: image;
 }
 
 - (UIImage*)drawDebugInfoWithImage:(UIImage*)image x:(NSInteger)x y:(NSUInteger)y  zoom:(NSUInteger)zoom url:(NSString *)url {
@@ -282,12 +339,14 @@ NSDictionary *debugAttributes;
     if (cachedResponse != nil) {
       UIImage *image = [[UIImage alloc] initWithData:cachedResponse.data];
       if (image) {
+        image = [self normalizeTileImageForGoogleMaps:image];
         if (self.isDebug) {
           image = [self drawDebugInfoWithImage:image
                                              x:x
                                              y:y
                                              zoom:zoom
                                              url: url.absoluteString];
+          image = [self normalizeTileImageForGoogleMaps:image];
         }
         [receiver receiveTileWithX:x y:y zoom:zoom image:image];
         return;
@@ -299,12 +358,14 @@ NSDictionary *debugAttributes;
     if (cache != nil) {
       UIImage *image = [[UIImage alloc] initWithData:cache];
       if (image) {
+        image = [self normalizeTileImageForGoogleMaps:image];
         if (self.isDebug) {
           image = [self drawDebugInfoWithImage:image
                                              x:x
                                              y:y
                                              zoom:zoom
                                              url: url.absoluteString];
+          image = [self normalizeTileImageForGoogleMaps:image];
         }
         [receiver receiveTileWithX:x y:y zoom:zoom image:image];
         return;
@@ -323,14 +384,27 @@ NSDictionary *debugAttributes;
                                if ( !error ) {
                                  [self.imgCache setObject:data forKey:uniqueKey cost:data.length];
                                  UIImage *image = [UIImage imageWithData:data];
-                                 if (self.isDebug) {
-                                   image = [self drawDebugInfoWithImage:image
-                                                                       x:x
-                                                                       y:y
-                                                                       zoom:zoom
-                                                                       url: url.absoluteString];
+                                 if (image) {
+                                   image = [self normalizeTileImageForGoogleMaps:image];
+                                   if (self.isDebug) {
+                                     image = [self drawDebugInfoWithImage:image
+                                                                         x:x
+                                                                         y:y
+                                                                         zoom:zoom
+                                                                         url: url.absoluteString];
+                                     image = [self normalizeTileImageForGoogleMaps:image];
+                                   }
+                                   [receiver receiveTileWithX:x y:y zoom:zoom image:image];
+                                 } else if (self.isDebug) {
+                                   UIImage *debugImage = [self drawDebugInfoWithImage:nil
+                                                                             x:x
+                                                                             y:y
+                                                                             zoom:zoom
+                                                                             url: url.absoluteString];
+                                   [receiver receiveTileWithX:x y:y zoom:zoom image:debugImage];
+                                 } else {
+                                   [receiver receiveTileWithX:x y:y zoom:zoom image:kGMSTileLayerNoTile];
                                  }
-                                 [receiver receiveTileWithX:x y:y zoom:zoom image:image];
                                } else {
                                  if (self.isDebug) {
                                    UIImage *image = [self drawDebugInfoWithImage:nil
